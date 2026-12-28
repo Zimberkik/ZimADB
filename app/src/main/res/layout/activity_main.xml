@@ -187,7 +187,8 @@
             android:layout_marginTop="22dp"
             android:gravity="center"
             android:letterSpacing="0.06"
-            android:text="ZimSoft · ZimTools 1.6"
+            android:id="@+id/tvVersion"
+            android:text="ZimSoft · ZimTools"
             android:textColor="@color/text_dim"
             android:textSize="10sp" />
 

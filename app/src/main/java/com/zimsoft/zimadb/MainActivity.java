@@ -75,6 +75,13 @@ public class MainActivity extends AppCompatActivity {
         SyncJob.schedule(this);
 
         findViewById(R.id.btnSysUi).setOnClickListener(v -> restartSystemUi());
+
+        try {
+            TextView ver = findViewById(R.id.tvVersion);
+            String vn = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+            if (ver != null && vn != null) ver.setText("ZimSoft · ZimTools " + vn);
+        } catch (Throwable ignored) {
+        }
     }
 
     /**
