@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ZimTools</string>
+    <string name="widget_label">ADB Wi-Fi</string>
+    <string name="widget_desc">Отладка по Wi-Fi + перезапуск SystemUI</string>
+    <string name="grant_cmd">adb shell pm grant com.zimsoft.zimadb android.permission.WRITE_SECURE_SETTINGS</string>
+</resources>
