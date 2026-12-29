@@ -10,6 +10,10 @@
 что и с ПК, но без ПК и без перезагрузки телефона. Первый раз система спросит
 «Разрешить отладку?» — один тап «Разрешить», и дальше кнопка работает молча.
 
+Плюс **очистка скриншотов** — `.png` из корня хранилища и папок `Screenshot`
+(фото, загрузки, документы не трогаются). Вручную кнопкой или сама раз в 15 минут,
+если включена галочка «Чистить сама».
+
 ## Перезапуск SystemUI без ПК
 
 Приложение подключается к локальному `adbd` (127.0.0.1:5555) обычным adb-протоколом
@@ -50,6 +54,10 @@ adb shell pm grant com.zimsoft.zimadb android.permission.WRITE_SECURE_SETTINGS
 - `AdbClient.java` — мини-adb-клиент для локального adbd (см. выше)
 - `SystemUi.java` — перезапуск SystemUI через локальный adb / su / sh
 - `res/layout/widget_adb.xml` — сама плитка (только RemoteViews-совместимые View)
+- `LiveService.java` — foreground-сервис слежения: Wi-Fi-бродкасты и ContentObserver на `adb_wifi_enabled` → перерисовка в тот же момент
+- `WidgetTick.java` — страховочный будильник (90 с), поднимает сервис и плитку после смерти процесса; сюда же `BOOT_COMPLETED` и `MY_PACKAGE_REPLACED`
+- `CleanJob.java` — JobScheduler автоочистки `.png` раз в 15 минут (persisted, без уведомления)
+- `ZimShots.java` — поиск/подсчёт/удаление `.png` + чистка медиатеки
 
 ## Состояния плитки
 
@@ -61,13 +69,13 @@ adb shell pm grant com.zimsoft.zimadb android.permission.WRITE_SECURE_SETTINGS
 
 ## Синхронизация
 
-- `adb_wifi_enabled` — JobScheduler content trigger (мгновенно)
-- `wifi_on` — тот же триггер: Wi-Fi выключили/включили → плитка сама перерисовывается в обе стороны
+- `adb_wifi_enabled` — LiveService (ContentObserver) + JobScheduler content trigger
+- `wifi_on` — тот же ContentObserver: Wi-Fi выключили/включили → плитка сама перерисовывается в обе стороны
 - тап по плитке — всегда перечитывает реальное состояние
 - двойной клик лончера гасится окном 700 мс (`toggle ignored: повтор через N мс` в логе) — XOS присылает клик по виджету дважды с разницей ~150 мс
-- periodic update раз в 30 минут как страховка
+- страховка: будильник каждые 90 с (`WidgetTick`), плюс `onTaskRemoved` → будильник на +3 с: XOS при свайпе из недавних останавливает даже foreground-сервис (`am_foreground_service_stop STOP_SERVICE`), и сервис возвращается сам
+- приложение держим в allowlist (`cmd deviceidle whitelist +com.zimsoft.zimadb`), иначе фон блокируется квотой (`WITHIN_QUOTA`)
 - диагностика: `adb shell am broadcast -a com.zimsoft.zimadb.action.PUSH -n com.zimsoft.zimadb/.AdbWidget` → `adb logcat -d -s ZimADB`
-- состояние Wi-Fi — periodic update раз в 30 минут (у JobScheduler нет триггера «сеть пропала»)
 
 ## Известное поведение системы
 

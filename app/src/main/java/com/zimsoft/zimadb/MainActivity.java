@@ -5,7 +5,9 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.net.Uri;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
@@ -18,6 +20,8 @@ import androidx.core.content.ContextCompat;
 
 import com.google.android.material.materialswitch.MaterialSwitch;
 
+import java.util.Locale;
+
 public class MainActivity extends AppCompatActivity {
 
     private MaterialSwitch sw;
@@ -25,6 +29,13 @@ public class MainActivity extends AppCompatActivity {
     private TextView tvPermState;
     private TextView tvPermHint;
     private View cardPerm;
+
+    /* карточка скринов */
+    private MaterialSwitch swShots;
+    private TextView tvShotsState;
+    private TextView tvShotsAuto;
+    private boolean internalShots;
+    private volatile boolean shotsBusy;
 
     /** защита от рекурсии: программная установка свитча не должна писать настройку */
     private boolean internal;
@@ -51,6 +62,32 @@ public class MainActivity extends AppCompatActivity {
         tvPermState = findViewById(R.id.tvPermState);
         tvPermHint = findViewById(R.id.tvPermHint);
         cardPerm = findViewById(R.id.cardPerm);
+
+        swShots = findViewById(R.id.swShots);
+        tvShotsState = findViewById(R.id.tvShotsState);
+        tvShotsAuto = findViewById(R.id.tvShotsAuto);
+
+        /* плитка на столе — поднимаем постоянное слежение за Wi-Fi */
+        if (AdbWidget.hasWidgets(this)) LiveService.start(this);
+
+        swShots.setOnCheckedChangeListener((v, checked) -> {
+            if (internalShots) return;
+            if (checked && !hasAllFiles()) {
+                Toast.makeText(this, "Сначала дай доступ ко всем файлам", Toast.LENGTH_LONG).show();
+                renderShots();
+                return;
+            }
+            ZimShots.setAuto(this, checked);
+            CleanJob.sync(this);
+            Toast.makeText(this, checked
+                    ? "Автоочистка включена: раз в 15 мин, скрины старше 10 мин"
+                    : "Автоочистка выключена", Toast.LENGTH_LONG).show();
+            renderShots();
+        });
+
+        findViewById(R.id.btnShotsClean).setOnClickListener(v -> cleanShotsNow());
+
+        CleanJob.sync(this);
 
         sw.setOnCheckedChangeListener((v, checked) -> {
             if (internal) return;
@@ -145,6 +182,103 @@ public class MainActivity extends AppCompatActivity {
         }, "sysui-restart").start();
     }
 
+    /* ---------- скрины ---------- */
+
+    private boolean hasAllFiles() {
+        try { return Environment.isExternalStorageManager(); } catch (Throwable t) { return false; }
+    }
+
+    private void renderShots() {
+        if (swShots == null) return;
+        boolean perm = hasAllFiles();
+        boolean auto = ZimShots.autoOn(this);
+
+        internalShots = true;
+        swShots.setChecked(auto && perm);
+        internalShots = false;
+        swShots.setEnabled(perm);
+        swShots.setAlpha(perm ? 1f : 0.4f);
+
+        if (!perm) {
+            tvShotsState.setText("нет доступа");
+            tvShotsState.setTextColor(ContextCompat.getColor(this, R.color.danger));
+            if (tvShotsAuto != null) tvShotsAuto.setText("раз в 15 мин · старше 10 мин");
+            return;
+        }
+        if (shotsBusy) return;
+        shotsBusy = true;
+        new Thread(() -> {
+            long[] st = ZimShots.scan();
+            long[] au = ZimShots.scanAuto();
+            runOnUiThread(() -> {
+                shotsBusy = false;
+                if (isFinishing() || tvShotsState == null) return;
+                tvShotsState.setText(st[0] == 0 ? "нет .png" : (st[0] + " шт · " + fmt(st[1])));
+                tvShotsState.setTextColor(ContextCompat.getColor(this, st[0] == 0 ? R.color.text_dim : R.color.accent));
+                if (tvShotsAuto != null) {
+                    tvShotsAuto.setText(ZimShots.autoOn(this)
+                            ? "вкл · раз в 15 мин · под нож сейчас " + au[0] + " шт"
+                            : "выкл · раз в 15 мин · старше 10 мин");
+                }
+            });
+        }, "shots-scan").start();
+    }
+
+    private void cleanShotsNow() {
+        if (!hasAllFiles()) {
+            Toast.makeText(this, "Сначала дай доступ ко всем файлам", Toast.LENGTH_LONG).show();
+            openAllFiles();
+            return;
+        }
+        new Thread(() -> {
+            long[] st = ZimShots.scan();
+            runOnUiThread(() -> {
+                if (isFinishing()) return;
+                if (st[0] == 0) {
+                    Toast.makeText(this, "Скринов нет — чистить нечего", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                new AlertDialog.Builder(this)
+                        .setTitle("Очистить скрины?")
+                        .setMessage("Удалю " + st[0] + " скриншотов (" + fmt(st[1]) + ") — из корня хранилища и папок Screenshot.\n\n"
+                                + "Фото, загрузки, документы и папки не трогаю.")
+                        .setPositiveButton("Удалить", (d, w) -> doCleanShots())
+                        .setNegativeButton("Отмена", null)
+                        .show();
+            });
+        }, "shots-scan").start();
+    }
+
+    private void doCleanShots() {
+        new Thread(() -> {
+            long[] r = ZimShots.clear(this, false);
+            runOnUiThread(() -> {
+                if (isFinishing()) return;
+                String msg = "Удалено " + r[0] + " скринов · " + fmt(r[2]);
+                if (r[1] > 0) msg += " · " + r[1] + " не удалилось";
+                Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
+                renderShots();
+            });
+        }, "shots-clean").start();
+    }
+
+    private void openAllFiles() {
+        try {
+            Intent i = new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION);
+            i.setData(Uri.parse("package:" + getPackageName()));
+            startActivity(i);
+        } catch (Throwable t) {
+            try { startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)); } catch (Throwable ignored) { }
+        }
+    }
+
+    private static String fmt(long b) {
+        if (b < 1024) return b + " Б";
+        if (b < 1048576) return (b / 1024) + " КБ";
+        if (b < 1073741824L) return String.format(Locale.ROOT, "%.1f МБ", b / 1048576.0);
+        return String.format(Locale.ROOT, "%.2f ГБ", b / 1073741824.0);
+    }
+
     private void copy(String s) {
         ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
         if (cm == null) return;
@@ -191,6 +325,7 @@ public class MainActivity extends AppCompatActivity {
         View btn = findViewById(R.id.btnSysUi);
         if (btn != null && !busy) btn.setEnabled(true);
         render();
+        renderShots();
         h.removeCallbacks(tick);
         h.postDelayed(tick, 1500);
     }

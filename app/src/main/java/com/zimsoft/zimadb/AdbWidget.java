@@ -3,9 +3,12 @@ package com.zimsoft.zimadb;
 import android.app.PendingIntent;
 import android.appwidget.AppWidgetManager;
 import android.appwidget.AppWidgetProvider;
+import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.os.Handler;
+import android.os.Looper;
 import android.widget.RemoteViews;
 import android.widget.Toast;
 
@@ -36,16 +39,33 @@ public class AdbWidget extends AppWidgetProvider {
         RemoteViews v = build(c);
         for (int id : ids) m.updateAppWidget(id, v);
         SyncJob.schedule(c);
+        WidgetTick.arm(c);
+        LiveService.start(c);
     }
 
     @Override
     public void onEnabled(Context c) {
         SyncJob.schedule(c);
+        WidgetTick.arm(c);
+        LiveService.start(c);
     }
 
     @Override
     public void onDisabled(Context c) {
         SyncJob.cancel(c);
+        WidgetTick.disarm(c);
+        LiveService.stop(c);
+    }
+
+    /** есть ли плитка на рабочем столе (нужно, чтобы не крутить будильник зря) */
+    static boolean hasWidgets(Context c) {
+        try {
+            AppWidgetManager m = AppWidgetManager.getInstance(c);
+            int[] ids = m.getAppWidgetIds(new ComponentName(c, AdbWidget.class));
+            return ids != null && ids.length > 0;
+        } catch (Throwable t) {
+            return false;
+        }
     }
 
     @Override
@@ -60,18 +80,47 @@ public class AdbWidget extends AppWidgetProvider {
                 return;
             }
             lastToggleAt = now;
+
             if (!Adb.hasPermission(c)) {
                 Toast.makeText(c, "Нет разрешения — открой ZimADB", Toast.LENGTH_LONG).show();
-            } else if (!Adb.hasWifi(c)) {
-                Toast.makeText(c, "Wi-Fi выключен — отладка по Wi-Fi не заработает", Toast.LENGTH_LONG).show();
-            } else {
-                boolean was = Adb.isOn(c);
-                boolean ok = Adb.set(c, !was);
-                android.util.Log.i("ZimADB", "toggle: было " + was + " → пишем " + !was
-                        + " ok=" + ok + " сразу после=" + Adb.isOn(c));
-                if (!ok) Toast.makeText(c, "Система не приняла переключение", Toast.LENGTH_LONG).show();
+                push(c);
+                return;
             }
-            push(c);
+            if (!Adb.hasWifi(c)) {
+                Toast.makeText(c, "Wi-Fi выключен — отладка по Wi-Fi не заработает", Toast.LENGTH_LONG).show();
+                push(c);
+                return;
+            }
+
+            boolean was = Adb.isOn(c);
+            final boolean want = !was;
+            boolean ok = Adb.set(c, want);
+            android.util.Log.i("ZimADB", "toggle: было " + was + " → пишем " + want
+                    + " ok=" + ok + " сразу после=" + Adb.isOn(c));
+            if (!ok) Toast.makeText(c, "Система не приняла переключение", Toast.LENGTH_LONG).show();
+
+            /*
+             * Плитка перерисовывается не один раз, а несколько: система может
+             * применить настройку с задержкой, а лончер XOS — подхватить
+             * RemoteViews не с первого раза. На каждом шаге читаем реальное
+             * значение, поэтому последняя перерисовка всегда правдивая.
+             */
+            final BroadcastReceiver.PendingResult pr = goAsync();
+            final Handler h = new Handler(Looper.getMainLooper());
+            final long[] delays = {0L, 250L, 900L, 2200L};
+            for (int k = 0; k < delays.length; k++) {
+                final boolean last = (k == delays.length - 1);
+                final boolean retry = (k == 2);
+                h.postDelayed(() -> {
+                    if (retry && Adb.isOn(c) != want) {
+                        boolean again = Adb.set(c, want);
+                        android.util.Log.i("ZimADB", "toggle retry: want=" + want + " ok=" + again
+                                + " сейчас=" + Adb.isOn(c));
+                    }
+                    push(c);
+                    if (last) pr.finish();
+                }, delays[k]);
+            }
         } else if (ACTION_PUSH.equals(a)) {
             push(c);
         } else if (ACTION_SYSUI.equals(a)) {

@@ -7,3 +7,4 @@ keystore/
 tools/
 *.iml
 .idea/
+*.apk
