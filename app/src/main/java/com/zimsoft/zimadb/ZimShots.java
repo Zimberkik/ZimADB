@@ -12,12 +12,12 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Корень хранилища: поиск, подсчёт, удаление .png.
+ * Корень хранилища: поиск, подсчёт, удаление .png и .xml.
  *
- * Трогаем ТОЛЬКО файлы с расширением .png в самом корне /sdcard (без захода в папки).
- * Фото, загрузки, документы, папки — не удаляются никогда.
+ * Трогаем ТОЛЬКО файлы с расширением .png и .xml в самом корне /sdcard
+ * (без захода в папки). Фото, загрузки, документы, папки — не удаляются никогда.
  *
- * Автоочистка (галочка в приложении) идёт раз в 15 минут и сносит .png
+ * Автоочистка (галочка в приложении) идёт раз в 15 минут и сносит .png/.xml
  * старше 10 минут (чтобы успел прочитать), но не старше суток — архив не трогает.
  */
 public class ZimShots {
@@ -55,10 +55,10 @@ public class ZimShots {
 
     /* ---------- поиск ---------- */
 
-    private static boolean isShot(File f) {
+    private static boolean isTarget(File f) {
         if (f == null || !f.isFile()) return false;
         String n = f.getName().toLowerCase(Locale.ROOT);
-        return n.endsWith(".png");
+        return n.endsWith(".png") || n.endsWith(".xml");
     }
 
     private static void collect(File dir, boolean recursive, List<File> out) {
@@ -68,7 +68,7 @@ public class ZimShots {
         for (File f : list) {
             if (f.isDirectory()) {
                 if (recursive && !f.getName().startsWith(".")) collect(f, true, out);
-            } else if (isShot(f)) {
+            } else if (isTarget(f)) {
                 out.add(f);
             }
         }
@@ -96,7 +96,7 @@ public class ZimShots {
         return new long[]{count, bytes};
     }
 
-    /** @return { количество, байты } только для скринов, которые заберёт автоочистка */
+    /** @return { количество, байты } только для файлов, которые заберёт автоочистка */
     public static long[] scanAuto() {
         long count = 0, bytes = 0;
         long now = System.currentTimeMillis();
@@ -128,7 +128,12 @@ public class ZimShots {
                 String path = f.getAbsolutePath();
                 boolean ok;
                 try { ok = f.delete(); } catch (Throwable e) { ok = false; }
-                if (ok) { done++; bytes += len; gone.add(path); } else failed++;
+                if (ok) {
+                    done++;
+                    bytes += len;
+                    /* в медиатеке висят только картинки — .xml там искать нечего */
+                    if (path.toLowerCase(Locale.ROOT).endsWith(".png")) gone.add(path);
+                } else failed++;
             }
             purge(ctx, gone);
         } catch (Throwable ignored) { }

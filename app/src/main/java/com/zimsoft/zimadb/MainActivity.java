@@ -37,6 +37,9 @@ public class MainActivity extends AppCompatActivity {
     private boolean internalShots;
     private volatile boolean shotsBusy;
 
+    /** идёт удаление — второй тап не должен запускать вторую чистку */
+    private volatile boolean cleaning;
+
     /** защита от рекурсии: программная установка свитча не должна писать настройку */
     private boolean internal;
     private boolean lastPerm;
@@ -80,7 +83,7 @@ public class MainActivity extends AppCompatActivity {
             ZimShots.setAuto(this, checked);
             CleanJob.sync(this);
             Toast.makeText(this, checked
-                    ? "Автоочистка включена: раз в 15 мин, скрины старше 10 мин"
+                    ? "Автоочистка включена: раз в 15 мин, .png/.xml старше 10 мин"
                     : "Автоочистка выключена", Toast.LENGTH_LONG).show();
             renderShots();
         });
@@ -213,7 +216,7 @@ public class MainActivity extends AppCompatActivity {
             runOnUiThread(() -> {
                 shotsBusy = false;
                 if (isFinishing() || tvShotsState == null) return;
-                tvShotsState.setText(st[0] == 0 ? "нет .png" : (st[0] + " шт · " + fmt(st[1])));
+                tvShotsState.setText(st[0] == 0 ? "нет .png/.xml" : (st[0] + " шт · " + fmt(st[1])));
                 tvShotsState.setTextColor(ContextCompat.getColor(this, st[0] == 0 ? R.color.text_dim : R.color.accent));
                 if (tvShotsAuto != null) {
                     tvShotsAuto.setText(ZimShots.autoOn(this)
@@ -224,37 +227,30 @@ public class MainActivity extends AppCompatActivity {
         }, "shots-scan").start();
     }
 
+    /** тап по кнопке сразу чистит — без диалога подтверждения */
     private void cleanShotsNow() {
         if (!hasAllFiles()) {
             Toast.makeText(this, "Сначала дай доступ ко всем файлам", Toast.LENGTH_LONG).show();
             openAllFiles();
             return;
         }
+        if (cleaning) return;
+        cleaning = true;
         new Thread(() -> {
             long[] st = ZimShots.scan();
-            runOnUiThread(() -> {
-                if (isFinishing()) return;
-                if (st[0] == 0) {
-                    Toast.makeText(this, "Скринов нет — чистить нечего", Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                new AlertDialog.Builder(this)
-                        .setTitle("Очистить скрины?")
-                        .setMessage("Удалю " + st[0] + " скриншотов (" + fmt(st[1]) + ") — из корня хранилища и папок Screenshot.\n\n"
-                                + "Фото, загрузки, документы и папки не трогаю.")
-                        .setPositiveButton("Удалить", (d, w) -> doCleanShots())
-                        .setNegativeButton("Отмена", null)
-                        .show();
-            });
-        }, "shots-scan").start();
-    }
-
-    private void doCleanShots() {
-        new Thread(() -> {
+            if (st[0] == 0) {
+                runOnUiThread(() -> {
+                    cleaning = false;
+                    if (isFinishing()) return;
+                    Toast.makeText(this, "Чистить нечего — ни .png, ни .xml", Toast.LENGTH_SHORT).show();
+                });
+                return;
+            }
             long[] r = ZimShots.clear(this, false);
             runOnUiThread(() -> {
+                cleaning = false;
                 if (isFinishing()) return;
-                String msg = "Удалено " + r[0] + " скринов · " + fmt(r[2]);
+                String msg = "Удалено " + r[0] + " файлов · " + fmt(r[2]);
                 if (r[1] > 0) msg += " · " + r[1] + " не удалилось";
                 Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
                 renderShots();
